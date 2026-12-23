@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Sfoglia la tua Collezione e la tua Wantlist Discogs.">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <meta name="theme-color" content="#0a0a09">
+  <title>Crate V2</title>
+  <link rel="icon" href="./assets/icon32.png">
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <main class="room" aria-label="Crate">
+    <div class="tools">
+      <form class="search" id="search-form" role="search">
+        <button class="icon-button" id="search-submit" data-icon="search" aria-label="Cerca" title="Cerca" type="submit"></button>
+        <input id="query" type="search" placeholder="Cerca in Collezione" aria-label="Cerca in Collezione" autocomplete="off" spellcheck="false">
+        <button class="icon-button search-clear" id="reset-search" data-icon="close" aria-label="Torna alla selezione" title="Torna alla selezione" type="button" hidden></button>
+      </form>
+      <div class="library-switch" role="group" aria-label="Liste Discogs">
+        <button id="library-collection" type="button" aria-pressed="true">Collezione</button>
+        <button id="library-wantlist" type="button" aria-pressed="false">Wantlist</button>
+      </div>
+      <button class="icon-button settings" id="settings-button" data-icon="settings" title="Impostazioni" aria-label="Impostazioni"></button>
+    </div>
+
+    <section class="deck" aria-label="Sfoglia i dischi">
+      <div id="view-context" class="view-context" hidden>
+        <button id="leave-view" class="context-button" type="button"><span data-icon="left" aria-hidden="true"></span><span id="view-name"></span></button>
+        <button id="manage-view" class="icon-button" data-icon="more" aria-label="Gestisci cassa" hidden></button>
+      </div>
+      <div class="stage" id="stage">
+        <div class="floor" aria-hidden="true"></div>
+        <div class="crate-photo crate-photo-back" aria-hidden="true"></div>
+        <div class="stack" id="stack"></div>
+        <div class="crate-photo crate-photo-front" aria-hidden="true"></div>
+        <div class="empty" id="empty-view" hidden>
+          <div class="empty-content">
+            <p id="empty-message" role="status"></p>
+            <button type="button" id="empty-action" class="small-action" hidden></button>
+          </div>
+        </div>
+        <button class="icon-button step step-prev" id="previous" data-icon="left" aria-label="Disco precedente"></button>
+        <button class="icon-button step step-next" id="next" data-icon="right" aria-label="Disco successivo"></button>
+      </div>
+      <div class="record-info">
+        <p id="record-name" class="record-name" aria-live="polite"></p>
+        <div class="record-controls" id="record-controls">
+          <button class="icon-button" id="listen" data-icon="play" aria-label="Preascolta" title="Preascolta"></button>
+          <button class="icon-button" id="save" data-icon="plus" aria-label="Salva nelle casse" title="Salva nelle casse"></button>
+          <button class="icon-button" id="remove-record" data-icon="minus" aria-label="Rimuovi dalla cassa" title="Rimuovi dalla cassa" hidden></button>
+          <a class="icon-button" id="source" data-icon="external" target="_blank" rel="noopener" aria-label="Apri su Discogs" title="Apri su Discogs"></a>
+        </div>
+        <div class="progress" id="progress" aria-label="Posizione nella selezione"></div>
+      </div>
+      <p class="search-status" id="main-status" role="status" hidden></p>
+    </section>
+
+    <aside class="side-shelf" aria-label="Casse personali">
+      <div id="crates" class="crates"></div>
+      <p class="archive-empty" id="archive-empty" hidden>Nessuna cassa archiviata</p>
+      <div class="crate-tools">
+        <button class="icon-button new-crate" id="new-crate" data-icon="plus" aria-label="Nuova cassa" title="Nuova cassa"></button>
+        <button class="icon-button archive-toggle" id="archive-toggle" data-icon="archive" aria-label="Mostra archivio" aria-pressed="false" aria-controls="crates" title="Mostra archivio"></button>
+      </div>
+    </aside>
+  </main>
+
+  <div id="player" class="player-panel" role="region" aria-label="Scheda YouTube" hidden>
+    <p id="player-status" role="status"></p>
+    <button type="button" class="icon-button" id="try-video" data-icon="next-video" aria-label="Prova un altro video" title="Prova un altro video" hidden></button>
+    <button type="button" class="icon-button" id="open-youtube" data-icon="external" aria-label="Vai alla scheda YouTube" title="Vai alla scheda YouTube"></button>
+    <button type="button" class="icon-button" id="close-player" data-icon="stop" aria-label="Chiudi scheda YouTube" title="Chiudi scheda YouTube"></button>
+  </div>
+
+  <dialog id="dialog" aria-labelledby="dialog-title">
+    <div class="dialog-heading">
+      <h2 id="dialog-title"></h2>
+      <button class="icon-button" id="close-dialog" data-icon="close" type="button" title="Chiudi" aria-label="Chiudi"></button>
+    </div>
+    <div id="dialog-body"></div>
+  </dialog>
+  <div class="toast" id="toast" role="status" hidden></div>
+
+  <template id="mini-crate">
+    <button class="crate-button" type="button">
+      <span class="mini" aria-hidden="true">
+        <span class="mini-back"></span>
+        <span class="mini-records"></span>
+        <span class="mini-front"></span>
+      </span>
+      <span class="crate-name"></span>
+    </button>
+  </template>
+</body>
+</html>
+

@@ -1,10 +1,13 @@
 {
-  "snapshot": "2026-12-23",
-  "version": "2.0.0",
-  "reference": "local snapshot, no Git history supplied",
+  "version": "2.2.0",
+  "reference": "Desktop 2.2.0 source applied to public commit 41610545ced0892428e5456cb40ce84e9e1972c0; public branding and existing licensed assets preserved",
   "files": {
     ".gitignore": "82730f30dc5dbfecd0f8a8d577ed5d1f6d43ef98472cba3a0b9193d21b45dc58",
-    "app.js": "9efaab327d321f68373493fe4f82b1c4bf09af24bcc75f50ce1d0a6907c88917",
+    "LICENSE": "bcbdf25e37fcc621a11b473a898b33a0e4be48e374bd3ad3553798b663c6cb60",
+    "README.md": "cd0991af1d8fd395ca89d325279b73a7f683b49bf48b7a11c9f79419350232a9",
+    "RELEASE-NOTES.md": "a55a90586b6a2fadc5de28a0f247352390aa8c684c255d8f4909fb8519880912",
+    "app.js": "dae2c8e5404dff530e6a197ab6a088b85e10d2d51a5d6810fc3315486a303984",
+    "artwork.js": "1b1b0620ee3b8b9546acf59143cf250e9ceffc048604f2f456a99f99c9b913fc",
     "assets/crate-photo.png": "82b38f2b60364f42342b06de81d863cff1d3dd61b06c437b691a455c431a95ab",
     "assets/ibm-plex-mono-OFL.txt": "7e6b2818edbd8f6a01ae80641cc8f16a51080d08fb4e532be3a0b6f74adb07da",
     "assets/ibm-plex-mono.woff2": "7ced53420784c93cecccb7c27237594f0e41e5a7990581565f0aef8eda9e9d2f",
@@ -12,13 +15,11 @@
     "assets/icon16.png": "3467f4220029c50487539edf43552745d3824bcc685a1aa16479b099d2dc0257",
     "assets/icon32.png": "5759838c0fe2585abc890e2d77a5f4aacca6b86f9db2b6a487ae91a2f334c308",
     "assets/icon48.png": "33d4cbbb854d9abeb70a0ac084bec4aa0ba34335ec54b18df13bbf231fe0246b",
-    "background.js": "75a63c7328e6f0b4f779e194e2123ea2f8f95114b0d829df05b597e36f98f730",
-    "index.html": "a94c2925d4d881bdbb5a8641da885d08bc46594a39be0bc47537cb5455c2404d",
-    "LICENSE": "bcbdf25e37fcc621a11b473a898b33a0e4be48e374bd3ad3553798b663c6cb60",
-    "manifest.json": "fdcd3dc6f3e3dae7f9018112cc9d939edafcd9b1f1dc0e50be195d0b47ea08e1",
-    "README.md": "62e75992fc1ca34b96a50ef17575adb7c5f6fec4c723932f9735983ace942f16",
-    "RELEASE-NOTES.md": "751a67a130943329b56a027a64ca62c4afa2b8095b082121e488ed80f5f921a9",
-    "sources.js": "c8f6ef03000de1439976261d409b9af73fe71bc82b464c1313c67d10b9b2ef62",
-    "style.css": "28e8c95c0d4a1b8576b606f9b58affd6563b523d558d6155e6cb0696073a5eee"
-  }
+    "background.js": "d9a9f26aa777ec364ec131376b7a54e1c797769d70814efa44f1a405e2a86423",
+    "index.html": "18bf242357560c610de0ffacc22ab477eef7cc0998103e6c8da5108fa46b0544",
+    "manifest.json": "87db300b23032a90adb9ea6f3305c3372ee7b7b1878d47aa38c83f8a4270b37b",
+    "sources.js": "9f94e5db2cce8c046e0854e8518f940562ec36b635a66b5b2361d0902a69e317",
+    "style.css": "1c7d15109166ed17396f86377e12cb18c115967be8d191f46de73216b4aa21e7"
+  },
+  "hash_format": "SHA-256 of Git blob bytes (canonical repository content)"
 }

@@ -1,3 +1,4 @@
+import { artworkAspect, artworkKey, decodeCrateArtwork, prepareArtwork, storedArtwork } from './artwork.js';
 import { createDiscogsLibrary, discogsRelease, filterDiscogsRecords, findYouTube, youtubeQuery, youtubeId } from './sources.js';
 
 const $ = (id) => document.getElementById(id);
@@ -7,6 +8,7 @@ const icons = {
   right: '<path d="m9.5 5.5 6.5 6.5-6.5 6.5"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   minus: '<path d="M5 12h14"/>',
+  move: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="M8 13h8m-3-3 3 3-3 3"/>',
   archive: '<rect x="3" y="4.5" width="18" height="4" rx="1"/><path d="M5 8.5v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-10m-9 4h4"/>',
   'next-video': '<path d="m6 5 10 7-10 7ZM18 5v14"/>',
   check: '<path d="m5 12 4 4 10-10"/>',
@@ -28,13 +30,23 @@ function read(store, key, fallback) {
 }
 const libraryKey = 'crate-vinili.library.v1';
 const keysKey = 'crate-vinili.keys.v1';
+const discogsTokenKey = 'crate-vinili.discogs-token.v1';
 const nativePlayerKey = 'crateYouTubeTab';
+const folderPinsKey = 'crate-vinili.folder-pins.v1';
 const libraryLabels = { collection: 'Collezione', wantlist: 'Wantlist' };
 let crates = read(localStorage, libraryKey, []);
 let keys = { discogs: '', youtube: '' };
 let archiveView = false;
 let explorer = [];
 let librarySource = 'collection';
+let folderId = 0;
+let folderList = [];
+let renderedFolders;
+let folderOwner = '';
+let folderError = '';
+let foldersLoading = false;
+let artworks = {};
+let folderPins = read(localStorage, folderPinsKey, []);
 let discogsLibrary = createDiscogsLibrary(keys.discogs);
 let explorerIndex = 0;
 let activeCrateId = null;
@@ -134,7 +146,7 @@ function wrap(number, max) {
   return (number % max + max) % max;
 }
 function canLoadMore() {
-  return Boolean(keys.discogs && !activeCrateId && discogsLibrary.list(librarySource).more);
+  return Boolean(keys.discogs && !activeCrateId && discogsLibrary.list(librarySource, folderId).more);
 }
 function renderStack(items) {
   const shown = new Set();
@@ -189,7 +201,7 @@ function renderDeck() {
   $('record-name').hidden = !record;
   $('record-name').textContent = record ? record.artist + ' — ' + record.title : '';
   $('empty-view').hidden = Boolean(record);
-  const sourceName = libraryLabels[librarySource];
+  const sourceName = librarySource === 'collection' && selectedFolder() ? selectedFolder().name : libraryLabels[librarySource];
   const empty = $('empty-message');
   const emptyAction = $('empty-action');
   if (!record) {
@@ -212,6 +224,8 @@ function renderDeck() {
   $('view-context').hidden = !crate && !query;
   $('view-name').textContent = crate?.name ?? query;
   $('manage-view').hidden = !crate;
+  renderFolderTools();
+  $('move-record').hidden = !record || !folderList.length || Boolean(crate) || librarySource !== 'collection';
   if (record) {
     $('source').href = record.url;
     const available = availableCrates();
@@ -230,39 +244,97 @@ function renderDeck() {
     $('listen').title = on ? 'Chiudi preascolto' : 'Preascolta';
   }
 }
+function pinnedFolders() {
+  if (archiveView || !folderOwner) return [];
+  return folderList.filter((folder) => folderPins.includes(folderArtworkKey(folder.id)));
+}
+function renderMiniRecords(button, records) {
+  const covers = button.querySelector('.mini-records');
+  covers.replaceChildren();
+  records.forEach((record, i) => {
+    const sleeve = make('span', 'mini-sleeve');
+    sleeve.style.setProperty('--left', (12 + i * (records.length === 4 ? 12 : 16)) + '%');
+    sleeve.style.setProperty('--lift', String(.137 - i * .032));
+    sleeve.style.setProperty('--rotate', (-13 + i * 8) + 'deg');
+    coverFor(record, sleeve, true);
+    covers.append(sleeve);
+  });
+}
+function shelfButton(name, selected, records, key) {
+  const button = $('mini-crate').content.firstElementChild.cloneNode(true);
+  button.classList.toggle('is-selected', selected);
+  button.setAttribute('aria-pressed', String(selected));
+  button.querySelector('.crate-name').textContent = name;
+  renderCrateArtwork(button.querySelector('.mini'), key);
+  renderMiniRecords(button, records);
+  return button;
+}
+function replaceFolderPreview(id, records) {
+  const button = $('crates').querySelector('[data-folder-id="' + id + '"]');
+  if (button) renderMiniRecords(button, records.slice(0, 4));
+}
+
+const failedFolderPreviews = new WeakSet();
+let previewAccount;
+async function loadFolderPreviews() {
+  const account = discogsLibrary;
+  if (previewAccount === account) return;
+  previewAccount = account;
+  try {
+    while (account === discogsLibrary) {
+      const folder = pinnedFolders().find(({ id }) => {
+        const list = account.list('collection', id);
+        return !list.page && !failedFolderPreviews.has(list);
+      });
+      if (!folder) break;
+      const list = account.list('collection', folder.id);
+      try {
+        const preview = await account.loadNext('collection', folder.id);
+        if (account === discogsLibrary && preview === account.list('collection', folder.id)) {
+          replaceFolderPreview(folder.id, preview.records);
+        }
+      } catch {
+        failedFolderPreviews.add(list);
+      }
+    }
+  } finally {
+    if (previewAccount === account) previewAccount = null;
+  }
+}
 function renderCrates() {
   const container = $('crates');
   const scrollY = container.scrollTop;
   const scrollX = container.scrollLeft;
   const displayed = crates.filter((crate) => Boolean(crate.archived) === archiveView);
   const toggle = $('archive-toggle');
-  const toggleLabel = archiveView ? 'Mostra casse attive' : 'Mostra archivio';
+  const label = archiveView ? 'Mostra casse attive' : 'Mostra archivio';
   toggle.setAttribute('aria-pressed', String(archiveView));
-  toggle.setAttribute('aria-label', toggleLabel);
-  toggle.title = toggleLabel;
+  toggle.setAttribute('aria-label', label);
+  toggle.title = label;
   $('archive-empty').hidden = !archiveView || displayed.length > 0;
-  container.hidden = !displayed.length;
+  const pinned = pinnedFolders();
+  container.hidden = !displayed.length && !pinned.length;
   container.replaceChildren();
   for (const crate of displayed) {
-    const button = $('mini-crate').content.firstElementChild.cloneNode(true);
-    button.classList.toggle('is-selected', activeCrateId === crate.id);
-    button.setAttribute('aria-pressed', String(activeCrateId === crate.id));
-    button.querySelector('.crate-name').textContent = crate.name;
-    const miniRecords = button.querySelector('.mini-records');
-    crate.records.slice(-4).forEach((record, i, shown) => {
-      const miniature = make('span', 'mini-sleeve');
-      miniature.style.setProperty('--left', (12 + i * (shown.length === 4 ? 12 : 16)) + '%');
-      miniature.style.setProperty('--top', (17 - i * 4) + '%');
-      miniature.style.setProperty('--rotate', (-13 + i * 8) + 'deg');
-      coverFor(record, miniature, true);
-      miniRecords.append(miniature);
-    });
+    const selected = activeCrateId === crate.id;
+    const button = shelfButton(crate.name, selected, crate.records.slice(-4), artworkKey('crate', crate.id));
     if (!crate.archived) button.dataset.crateId = crate.id;
-    button.onclick = () => selectCrate(activeCrateId === crate.id ? null : crate.id);
+    button.onclick = () => selectCrate(selected ? null : crate.id);
+    container.append(button);
+  }
+  for (const folder of pinned) {
+    const selected = !activeCrateId && librarySource === 'collection' && folderId === folder.id;
+    const records = discogsLibrary.list('collection', folder.id).records.slice(0, 4);
+    const button = shelfButton(folder.name, selected, records, folderArtworkKey(folder.id));
+    button.classList.add('folder-pin');
+    button.dataset.folderId = String(folder.id);
+    button.setAttribute('aria-label', folder.name + ' · Discogs');
+    button.onclick = () => switchFolder(folder.id);
     container.append(button);
   }
   container.scrollTop = scrollY;
   container.scrollLeft = scrollX;
+  if (pinned.length) loadFolderPreviews();
 }
 function update() {
   renderDeck();
@@ -302,16 +374,18 @@ function setRecord(next) {
 async function loadLibrary({ all = false, advance = false } = {}) {
   const run = libraryRun;
   const source = librarySource;
-  let list = discogsLibrary.list(source);
+  const selectedFolderId = folderId;
+  let list = discogsLibrary.list(source, selectedFolderId);
   const loaded = explorer.length;
   libraryLoading = true;
   libraryError = '';
   renderDeck();
   try {
     do {
-      list = await discogsLibrary.loadNext(source);
+      list = await discogsLibrary.loadNext(source, selectedFolderId);
       if (run !== libraryRun) return;
       refreshExplorer();
+      if (source === 'collection' && selectedFolderId && list.page === 1) replaceFolderPreview(selectedFolderId, list.records);
     } while (list.more && (all || !explorer.length || (advance && explorer.length === loaded)));
     if (advance && explorer.length > loaded && !activeCrateId) setRecord(loaded);
   } catch (error) {
@@ -324,7 +398,7 @@ async function loadLibrary({ all = false, advance = false } = {}) {
   }
 }
 function refreshExplorer() {
-  const items = discogsLibrary.list(librarySource).records;
+  const items = discogsLibrary.list(librarySource, folderId).records;
   explorer = filterDiscogsRecords(items, query);
   explorerIndex = Math.min(explorerIndex, Math.max(0, explorer.length - 1));
   if (!activeCrateId) index = explorerIndex;
@@ -351,12 +425,13 @@ function search(value) {
   libraryLoading = false;
   refreshExplorer();
   renderCrates();
-  const list = discogsLibrary.list(librarySource);
+  const list = discogsLibrary.list(librarySource, folderId);
   if (keys.discogs && list.more && (!list.page || query)) loadLibrary({ all: Boolean(query) });
 }
 function switchLibrary(source) {
-  if (librarySource === source && !activeCrateId && !query) return;
+  if (librarySource === source && !activeCrateId && !query && !folderId) return;
   librarySource = source;
+  folderId = 0;
   clearSearch();
 }
 
@@ -370,6 +445,317 @@ function showDialog(title, body) {
 function closeDialog() {
   if (dialog.open) dialog.close();
 }
+const legacyArtwork = new Map();
+const appliedArtwork = new WeakMap();
+function renderCrateArtwork(crate, key) {
+  const saved = artworks[key];
+  const src = storedArtwork(saved);
+  if (appliedArtwork.get(crate) === saved) return;
+  appliedArtwork.set(crate, saved);
+
+  function apply(image) {
+    const aspect = artworkAspect(image);
+    const imageSrc = storedArtwork(image);
+    crate.classList.toggle('uses-artwork', Boolean(aspect && imageSrc));
+    if (aspect && imageSrc) {
+      crate.style.setProperty('--crate-image', 'url("' + imageSrc + '")');
+      crate.style.setProperty('--crate-aspect', String(aspect));
+    } else {
+      crate.style.removeProperty('--crate-image');
+      crate.style.removeProperty('--crate-aspect');
+    }
+  }
+
+  if (!src || artworkAspect(saved)) {
+    apply(saved);
+    return;
+  }
+  if (!legacyArtwork.has(src)) {
+    legacyArtwork.set(src, decodeCrateArtwork(src).catch(() => null));
+  }
+  apply(null);
+  legacyArtwork.get(src).then((image) => {
+    if (appliedArtwork.get(crate) === saved) apply(image);
+  });
+}
+async function setArtwork(key, source) {
+  if (source) {
+    await chrome.storage.local.set({ [key]: source });
+    artworks[key] = source;
+  } else {
+    await chrome.storage.local.remove(key);
+    delete artworks[key];
+  }
+}
+function editArtwork(key) {
+  const wrapper = make('div', 'artwork-editor');
+  const label = make('label', '', 'Immagine della cassa');
+  const input = make('input');
+  input.type = 'file';
+  input.accept = '.png,.jpg,.jpeg,.svg,image/png,image/jpeg,image/svg+xml';
+  label.append(input);
+  const preview = make('img', 'artwork-preview');
+  preview.alt = 'Anteprima immagine';
+  const remove = action('Rimuovi immagine', 'text-button');
+  const status = make('p', 'fine-print');
+  status.setAttribute('role', 'status');
+  let value = artworks[key];
+  let modified = false;
+  let reading = null;
+  let failure = '';
+
+  function render() {
+    const source = storedArtwork(value);
+    preview.hidden = remove.hidden = !source;
+    if (source) preview.src = source;
+    else preview.removeAttribute('src');
+  }
+  input.onchange = () => {
+    if (!input.files[0]) return;
+    failure = '';
+    status.textContent = 'Carico l’immagine…';
+    const current = prepareArtwork(input.files[0]);
+    reading = current;
+    current.then((image) => {
+      if (reading !== current) return;
+      value = image;
+      modified = true;
+      status.textContent = '';
+      render();
+    }).catch((error) => {
+      if (reading !== current) return;
+      failure = error.message;
+      status.textContent = failure;
+      input.value = '';
+    }).finally(() => { if (reading === current) reading = null; });
+  };
+  remove.onclick = () => {
+    reading = null;
+    input.value = '';
+    status.textContent = failure = '';
+    value = null;
+    modified = true;
+    render();
+  };
+  wrapper.append(label, preview, remove, status);
+  render();
+  async function ready() {
+    if (reading) await reading;
+    if (failure) throw new Error(failure);
+  }
+  return {
+    wrapper, ready,
+    async save(destination = key) {
+      await ready();
+      if (modified) await setArtwork(destination, value);
+    },
+  };
+}
+
+function selectedFolder() {
+  return folderList.find((folder) => folder.id === folderId);
+}
+function folderArtworkKey(id) {
+  return artworkKey('discogs', id, folderOwner);
+}
+function renderFolderTools() {
+  const select = $('discogs-folder');
+  $('folder-controls').hidden = librarySource !== 'collection' || !keys.discogs || Boolean(activeCrateId);
+  if (renderedFolders !== folderList) {
+    renderedFolders = folderList;
+    select.replaceChildren(make('option', '', 'Tutti i dischi'));
+    select.options[0].value = '0';
+    for (const folder of folderList) {
+      const option = make('option', '', folder.name);
+      option.value = String(folder.id);
+      select.append(option);
+    }
+  }
+  select.value = String(folderId);
+  select.disabled = foldersLoading || !folderList.length;
+  const label = folderError ? 'Riprova a caricare le cartelle'
+    : selectedFolder() ? 'Gestisci cartella Discogs' : 'Crea cartella Discogs';
+  $('manage-folder').disabled = foldersLoading;
+  $('manage-folder').title = label;
+  $('manage-folder').setAttribute('aria-label', label);
+  const crate = activeCrate();
+  const key = crate ? artworkKey('crate', crate.id)
+    : librarySource === 'collection' && folderOwner && folderId ? folderArtworkKey(folderId) : '';
+  renderCrateArtwork($('stage'), key);
+}
+async function loadFolders() {
+  if (!keys.discogs || foldersLoading) return;
+  const account = discogsLibrary;
+  foldersLoading = true;
+  folderError = '';
+  renderFolderTools();
+  try {
+    const [username, folders] = await Promise.all([account.username(), account.folders()]);
+    if (account !== discogsLibrary) return;
+    folderOwner = username;
+    folderList = folders;
+    if (folderId && !selectedFolder()) switchFolder(0);
+  } catch (error) {
+    if (account === discogsLibrary) folderError = error.message;
+  } finally {
+    if (account === discogsLibrary) {
+      foldersLoading = false;
+      update();
+    }
+  }
+}
+function switchFolder(id) {
+  librarySource = 'collection';
+  folderId = id;
+  clearSearch();
+}
+function folderDialog(folder = null) {
+  if (!folderOwner) { loadFolders(); return; }
+  const account = discogsLibrary;
+  const owner = folderOwner;
+  const form = make('form', 'dialog-form');
+  const key = folder ? folderArtworkKey(folder.id) : '';
+  const label = make('label', '', 'Nome della cartella');
+  const name = make('input');
+  name.required = true;
+  name.value = folder?.name ?? '';
+  label.append(name);
+  if (folder) name.readOnly = true;
+  const editor = editArtwork(key);
+  const pin = make('input');
+  pin.type = 'checkbox';
+  pin.checked = folder ? folderPins.includes(key) : true;
+  const pinLabel = make('label', 'check');
+  pinLabel.append(pin, document.createTextNode('Mostra tra le casse'));
+  const buttons = make('div', 'dialog-actions');
+  const submit = action(folder ? 'Salva' : 'Crea su Discogs');
+  submit.type = 'submit';
+  buttons.append(submit);
+  if (folder) {
+    const create = action('Nuova cartella Discogs', 'text-button');
+    create.onclick = () => folderDialog();
+    buttons.append(create);
+  }
+  const status = make('p');
+  status.setAttribute('role', 'status');
+  form.append(label, editor.wrapper, pinLabel, buttons, status);
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    if (submit.disabled || account !== discogsLibrary) return;
+    submit.disabled = true;
+    let id = folder?.id;
+    let savedName = name.value.trim();
+    try {
+      await editor.ready();
+      if (account !== discogsLibrary) return;
+      if (!id) {
+        if (!savedName) { status.textContent = 'Inserisci il nome della cartella.'; return; }
+        const created = await account.saveFolder(0, savedName);
+        if (account !== discogsLibrary) return;
+        id = Number(created?.id);
+        if (!id) { status.textContent = 'Cartella da verificare. Ricarico l’elenco Discogs.'; loadFolders(); closeDialog(); return; }
+        savedName = created.name || savedName;
+        folderList = [...folderList, { id, name: savedName }];
+      }
+      const artKey = artworkKey('discogs', id, owner);
+      try {
+        await editor.save(artKey);
+        folderPins = folderPins.filter((item) => item !== artKey);
+        if (pin.checked) folderPins.push(artKey);
+        localStorage.setItem(folderPinsKey, JSON.stringify(folderPins));
+      } catch {
+        toast('Cartella disponibile. Riprova a salvare l’immagine o la scorciatoia.');
+      }
+      if ($('dialog-body').contains(form)) closeDialog();
+      if (account === discogsLibrary) switchFolder(id);
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      submit.disabled = false;
+    }
+  };
+  showDialog(folder ? 'Cartella Discogs' : 'Nuova cartella Discogs', form);
+}
+
+async function moveToFolder(record, destination) {
+  if (!keys.discogs || record?.discogs?.type !== 'release') return;
+  const account = discogsLibrary;
+  const folderContext = !activeCrateId && librarySource === 'collection' ? folderId : 0;
+  const waiting = make('p', '', 'Cerco le tue copie su Discogs…');
+  showDialog('Sposta su Discogs', waiting);
+  try {
+    let owned = await account.copies(record.discogs.number);
+    if (!dialog.open || !$('dialog-body').contains(waiting)) return;
+    if (account !== discogsLibrary) return;
+    if (folderContext && owned.some((copy) => copy.folderId === folderContext)) {
+      owned = owned.filter((copy) => copy.folderId === folderContext);
+    }
+    if (!owned.length) {
+      waiting.textContent = 'Non ho trovato una copia spostabile nella tua Collezione.';
+      return;
+    }
+    if (!folderList.length) {
+      waiting.textContent = 'Carica prima le cartelle Discogs.';
+      return;
+    }
+    const form = make('form', 'dialog-form');
+    const copySelect = make('select');
+    for (const [i, copy] of owned.entries()) {
+      const folder = folderList.find((item) => item.id === copy.folderId)?.name ?? 'Cartella ' + copy.folderId;
+      const date = copy.date ? ' · ' + copy.date.slice(0, 10) : '';
+      const option = make('option', '', 'Copia ' + (i + 1) + ' · ' + folder + date);
+      option.value = String(copy.id);
+      copySelect.append(option);
+    }
+    const copiesLabel = make('label', '', 'Copia');
+    copiesLabel.append(copySelect);
+    const target = make('select');
+    for (const folder of folderList) {
+      const option = make('option', '', folder.name);
+      option.value = String(folder.id);
+      target.append(option);
+    }
+    if (destination) target.value = String(destination);
+    else target.value = String(folderList.find((folder) => folder.id !== owned[0].folderId)?.id ?? owned[0].folderId);
+    const targetLabel = make('label', '', 'Cartella di destinazione');
+    targetLabel.append(target);
+    const submit = action('Sposta su Discogs');
+    submit.type = 'submit';
+    const status = make('p');
+    status.setAttribute('role', 'status');
+    form.append(make('p', '', record.artist + ' — ' + record.title), copiesLabel, targetLabel, submit, status);
+    form.onsubmit = async (event) => {
+      event.preventDefault();
+      if (submit.disabled || account !== discogsLibrary) return;
+      submit.disabled = true;
+      status.textContent = '';
+      const expected = owned.find((item) => item.id === Number(copySelect.value));
+      const targetId = Number(target.value);
+      try {
+        const latest = (await account.copies(record.discogs.number)).find((item) => item.id === expected?.id);
+        if (!latest || latest.folderId !== expected.folderId) throw new Error('La posizione della copia è cambiata. Riapri lo spostamento.');
+        if (latest.folderId === targetId) {
+          status.textContent = 'La copia è già in questa cartella.';
+          return;
+        }
+        await account.moveCopy(record.discogs.number, latest, targetId);
+        if (account !== discogsLibrary) return;
+        if ($('dialog-body').contains(form)) closeDialog();
+        if (!activeCrateId && librarySource === 'collection') search(query);
+        else renderCrates();
+        toast('Copia spostata su Discogs.');
+      } catch (error) {
+        status.textContent = error.message;
+      } finally {
+        submit.disabled = false;
+      }
+    };
+    showDialog('Sposta su Discogs', form);
+  } catch (error) {
+    if (dialog.open && $('dialog-body').contains(waiting)) waiting.textContent = error.message;
+  }
+}
+
 function settings(connect = false) {
   const form = make('form', 'dialog-form');
   const discogsField = make('label', '', 'Token personale Discogs');
@@ -388,21 +774,37 @@ function settings(connect = false) {
   discogsHelp.append(link('Genera un token su Discogs', 'https://www.discogs.com/settings/developers'), '. Collega la tua Collezione e la Wantlist e permette di leggere i video associati alle uscite.');
   const youtubeHelp = make('p');
   youtubeHelp.append(link('Configura YouTube Data API', 'https://developers.google.com/youtube/v3/getting-started'), ' per cercare automaticamente il video più pertinente se Discogs non ne offre uno.');
-  const privacy = make('p', 'fine-print', 'Le chiavi valgono per la sessione di Brave. Le casse si salvano in questa estensione.');
+  const privacy = make('p', 'fine-print', 'Il token Discogs è salvato in questo profilo Brave. La chiave YouTube vale per la sessione.');
   const notice = make('p', 'fine-print', 'This application uses Discogs’ API but is not affiliated with, sponsored or endorsed by Discogs. ');
   notice.append(link('Data provided by Discogs.', 'https://www.discogs.com/'));
   const save = action('Salva');
   save.type = 'submit';
   form.append(discogsField, discogsHelp, youtubeField, youtubeHelp, save, privacy, notice);
-  form.onsubmit = (event) => {
+  form.onsubmit = async (event) => {
     event.preventDefault();
+    if (save.disabled) return;
     const token = discogs.value.trim();
     const reconnect = token !== keys.discogs;
+    save.disabled = true;
+    try {
+      await chrome.storage.local.set({ [discogsTokenKey]: token });
+    } catch {
+      toast('Impossibile salvare il token Discogs in Brave.');
+      save.disabled = false;
+      return;
+    }
     keys = { discogs: token, youtube: youtube.value.trim() };
-    chrome.storage.session.set({ [keysKey]: keys }).catch(() => toast('Le chiavi valgono fino al prossimo caricamento.'));
+    chrome.storage.session.set({ [keysKey]: { youtube: keys.youtube } })
+      .catch(() => toast('La chiave YouTube vale fino al prossimo caricamento.'));
     closeDialog();
     if (reconnect) {
       discogsLibrary = createDiscogsLibrary(token);
+      folderList = [];
+      folderOwner = '';
+      folderError = '';
+      foldersLoading = false;
+      folderId = 0;
+      loadFolders();
       releaseDetails.clear();
       search(query);
     }
@@ -470,6 +872,8 @@ function saveRecord(record) {
 }
 function crateDialog(crate = null, record = null) {
   const form = make('form', 'dialog-form');
+  const crateId = crate?.id ?? crypto.randomUUID();
+  const editor = editArtwork(artworkKey('crate', crateId));
   const label = make('label', '', 'Nome');
   const input = make('input');
   input.required = true;
@@ -487,18 +891,22 @@ function crateDialog(crate = null, record = null) {
     remove.onclick = () => confirmRemoval(crate);
     actions.append(archive, remove);
   }
-  form.append(label, actions);
-  form.onsubmit = (event) => {
+  form.append(label, editor.wrapper, actions);
+  form.onsubmit = async (event) => {
     event.preventDefault();
+    if (submit.disabled) return;
     const name = input.value.trim();
     if (!name) {
       input.setCustomValidity('Inserisci il nome della cassa.');
       input.reportValidity();
       return;
     }
+    submit.disabled = true;
+    try { await editor.save(); }
+    catch (error) { submit.disabled = false; toast(error.message || 'Impossibile salvare l’immagine.'); return; }
     if (crate) crate.name = name;
     else {
-      crates.push({ id: crypto.randomUUID(), name, records: record ? [record] : [] });
+      crates.push({ id: crateId, name, records: record ? [record] : [] });
       if (archiveView) toggleArchive();
     }
     const saved = persist();
@@ -516,7 +924,7 @@ function confirmRemoval(crate) {
   const cancel = action('Annulla', 'text-button');
   remove.onclick = () => {
     crates = crates.filter((item) => item.id !== crate.id);
-    persist();
+    if (persist()) setArtwork(artworkKey('crate', crate.id), '').catch(() => {});
     if (crate.id === activeCrateId) selectCrate(null);
     closeDialog();
     update();
@@ -625,6 +1033,16 @@ async function togglePreview() {
 }
 
 chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local') {
+    const changed = Object.entries(changes).filter(([key]) => key.startsWith('crate-artwork:'));
+    if (!changed.length) return;
+    for (const [key, { newValue }] of changed) {
+      if (newValue) artworks[key] = newValue;
+      else delete artworks[key];
+    }
+    update();
+    return;
+  }
   if (area !== 'session' || !changes[nativePlayerKey]) return;
   nativePlayback = changes[nativePlayerKey].newValue ?? null;
   if (!nativePlayback && !playback?.busy) playback = null;
@@ -633,7 +1051,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
 
 let mouseDrag;
 function targetCrate(event) {
-  return document.elementFromPoint(event.clientX, event.clientY)?.closest('.crate-button[data-crate-id]');
+  return document.elementFromPoint(event.clientX, event.clientY)?.closest('.crate-button:is([data-crate-id], [data-folder-id])');
 }
 function clearDrag() {
   if (!mouseDrag) return;
@@ -672,11 +1090,12 @@ window.addEventListener('pointerup', (event) => {
   if (!mouseDrag) return;
   const { record, ghost } = mouseDrag;
   const displaced = Math.hypot(event.clientX - mouseDrag.x, event.clientY - mouseDrag.y) >= 9;
-  const crateId = (ghost || displaced) && targetCrate(event)?.dataset.crateId;
+  const destination = ghost || displaced ? targetCrate(event)?.dataset : null;
   clearDrag();
   if (ghost || displaced) ignoreClickUntil = performance.now() + 300;
-  if (!crateId) return;
-  const crate = availableCrates().find((item) => item.id === crateId);
+  if (destination?.folderId) { moveToFolder(record, Number(destination.folderId)); return; }
+  if (!destination?.crateId) return;
+  const crate = availableCrates().find((item) => item.id === destination.crateId);
   if (crate) saveToCrate(crate, record);
 });
 window.addEventListener('pointercancel', clearDrag);
@@ -695,6 +1114,9 @@ $('empty-action').onclick = () => {
 };
 $('library-collection').onclick = () => switchLibrary('collection');
 $('library-wantlist').onclick = () => switchLibrary('wantlist');
+$('discogs-folder').onchange = (event) => switchFolder(Number(event.target.value));
+$('manage-folder').onclick = () => folderError ? loadFolders() : folderDialog(selectedFolder());
+$('move-record').onclick = () => moveToFolder(current());
 $('leave-view').onclick = () => activeCrateId ? selectCrate(null) : clearSearch();
 $('manage-view').onclick = () => { if (activeCrate()) crateDialog(activeCrate()); };
 $('new-crate').onclick = () => crateDialog();
@@ -752,13 +1174,27 @@ $('stage').addEventListener('pointerup', (event) => {
 });
 async function initialize() {
   try {
-    const stored = await chrome.storage.session.get(keysKey);
-    keys = stored[keysKey] ?? keys;
+    const [session, local] = await Promise.all([
+      chrome.storage.session.get(keysKey).catch(() => ({})),
+      chrome.storage.local.get(null),
+    ]);
+    const previous = session[keysKey] ?? {};
+    const savedToken = local[discogsTokenKey];
+    keys = {
+      discogs: typeof savedToken === 'string' ? savedToken : previous.discogs ?? '',
+      youtube: previous.youtube ?? '',
+    };
+    artworks = Object.fromEntries(Object.entries(local).filter(([key]) => key.startsWith('crate-artwork:')));
+    if (typeof savedToken !== 'string' && keys.discogs) {
+      chrome.storage.local.set({ [discogsTokenKey]: keys.discogs })
+        .catch(() => toast('Impossibile conservare il token Discogs in Brave.'));
+    }
     discogsLibrary = createDiscogsLibrary(keys.discogs);
   } catch {
     toast('Impossibile leggere le impostazioni salvate.');
   }
   clearSearch();
+  loadFolders();
   try { nativePlayback = await playerCommand('status'); }
   catch { /* The browser may still be starting the extension. */ }
   renderPlayer();

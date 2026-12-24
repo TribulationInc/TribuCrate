@@ -4,6 +4,9 @@ const playerKey = 'crateYouTubeTab';
 const youtube = 'https://www.youtube.com';
 let operation = Promise.resolve();
 
+chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' })
+  .catch((error) => console.error(error));
+
 function serialize(work) {
   const next = operation.then(work);
   operation = next.catch(() => {});

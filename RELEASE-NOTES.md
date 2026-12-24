@@ -1,7 +1,10 @@
-# TribuCrate 2.0.0
+# TribuCrate 2.2.0
 
-Local public snapshot. No upload performed. Original code MIT; retained dependency/upstream notices take precedence for their content.
+Updates the reviewed 2.0.0 snapshot with the Desktop 2.2.0 source.
 
+- Discogs folder browsing, creation/renaming and record-copy moves.
+- Pinned folders and custom crate/folder artwork, with image validation and conversion.
+- Persistent Discogs token, session-only YouTube key and restricted storage access.
+- Retained public MIT/OFL notices and geometric placeholders; no credentials, collection data or supplied photographs included.
 
-
-Checks: node --check app.js (exit 0); node --check background.js (exit 0); node --check sources.js (exit 0); manifest referenced-file validation + credential/default/endpoint review (exit 0)
+Verification: syntax, resource references, offline mocked folder API checks and headless browser smoke checks. No live Discogs modifications or authenticated playback tests.

@@ -30,9 +30,11 @@ function discogsArtist(artists) {
     return i < artists.length - 1 ? name + (row.join ? ' ' + row.join + ' ' : ', ') : name;
   }).join('') || 'Vari artisti';
 }
-async function requestDiscogs(path, token) {
+async function requestDiscogs(path, token, body) {
+  const headers = { Authorization: 'Discogs token=' + token, Accept: 'application/vnd.discogs.v2.discogs+json' };
+  if (body) headers['Content-Type'] = 'application/json';
   const response = await fetch(discogsRoot + path, {
-    headers: { Authorization: 'Discogs token=' + token, Accept: 'application/vnd.discogs.v2.discogs+json' },
+    headers, method: body ? 'POST' : 'GET', body: body && JSON.stringify(body),
     signal: AbortSignal.timeout(14000),
   }).catch(() => { throw new Error('Discogs non è raggiungibile. Riprova tra poco.'); });
   if (response.status === 403 && path.startsWith('/users/')) throw new Error('Discogs ha negato l’accesso a questa lista.');
@@ -40,16 +42,17 @@ async function requestDiscogs(path, token) {
   if (response.status === 429) throw new Error('Discogs ha raggiunto il limite di richieste. Riprova tra poco.');
   if (response.status === 404) throw new Error('Disco non trovato su Discogs.');
   if (!response.ok) throw new Error('Discogs non è raggiungibile. Riprova tra poco.');
-  return response.json();
+  const text = await response.text();
+  return text ? JSON.parse(text) : null;
 }
 async function discogsUsername(token) {
   const identity = await requestDiscogs('/oauth/identity', token);
   if (!identity.username) throw new Error('Discogs non ha restituito il nome del tuo account.');
   return identity.username;
 }
-async function discogsLibraryPage(source, username, token, page) {
+async function discogsLibraryPage(source, username, token, page, folderId) {
   const collection = source === 'collection';
-  const suffix = collection ? '/collection/folders/0/releases' : '/wants';
+  const suffix = collection ? '/collection/folders/' + folderId + '/releases' : '/wants';
   const params = new URLSearchParams({ page, per_page: 100 });
   const result = await requestDiscogs('/users/' + encodeURIComponent(username) + suffix + '?' + params, token);
   const items = collection ? result.releases : result.wants;
@@ -71,32 +74,81 @@ async function discogsLibraryPage(source, username, token, page) {
 }
 export function createDiscogsLibrary(token) {
   let identity;
-  const lists = {
-    collection: { records: [], seen: new Set(), page: 0, more: true, pending: null },
-    wantlist: { records: [], seen: new Set(), page: 0, more: true, pending: null },
-  };
-  function loadNext(source) {
-    const list = lists[source];
-    if (!list.more) return Promise.resolve(list);
-    if (list.pending) return list.pending;
+  const lists = new Map();
+
+  function username() {
     identity ??= discogsUsername(token).catch((error) => {
       identity = null;
       throw error;
     });
-    const page = list.page + 1;
-    list.pending = identity.then((username) => discogsLibraryPage(source, username, token, page)).then((result) => {
-      for (const record of result.records) {
-        if (list.seen.has(record.id)) continue;
-        list.seen.add(record.id);
-        list.records.push(record);
-      }
-      list.page = page;
-      list.more = result.more;
-      return list;
-    }).finally(() => { list.pending = null; });
-    return list.pending;
+    return identity;
   }
-  return { list: (source) => lists[source], loadNext };
+
+  function list(source, folderId = 0) {
+    const key = source === 'collection' ? source + ':' + folderId : source;
+    if (!lists.has(key)) {
+      lists.set(key, { records: [], seen: new Set(), page: 0, more: true, pending: null });
+    }
+    return lists.get(key);
+  }
+
+  function loadNext(source, folderId = 0) {
+    const target = list(source, folderId);
+    if (!target.more) return Promise.resolve(target);
+    if (target.pending) return target.pending;
+    const page = target.page + 1;
+    target.pending = username().then((owner) => discogsLibraryPage(source, owner, token, page, folderId)).then((result) => {
+      for (const record of result.records) {
+        if (target.seen.has(record.id)) continue;
+        target.seen.add(record.id);
+        target.records.push(record);
+      }
+      target.page = page;
+      target.more = result.more;
+      return target;
+    }).finally(() => { target.pending = null; });
+    return target.pending;
+  }
+
+  async function collectionRequest(suffix, body) {
+    const owner = await username();
+    return requestDiscogs('/users/' + encodeURIComponent(owner) + '/collection' + suffix, token, body);
+  }
+
+  async function folders() {
+    const result = await collectionRequest('/folders');
+    return (result.folders ?? []).map((folder) => ({ id: Number(folder.id), name: folder.name }))
+      .filter((folder) => Number.isInteger(folder.id) && folder.id > 0 && typeof folder.name === 'string');
+  }
+
+  async function saveFolder(folderId, name) {
+    return collectionRequest(folderId ? '/folders/' + folderId : '/folders', { name });
+  }
+
+  async function copies(releaseId) {
+    const copiesById = new Map();
+    for (let page = 1, total = 1; page <= total; page++) {
+      const params = new URLSearchParams({ page, per_page: 100 });
+      const result = await collectionRequest('/releases/' + releaseId + '?' + params);
+      total = Number(result.pagination?.pages ?? page);
+      for (const item of result.releases ?? []) {
+        const id = Number(item.instance_id);
+        const folderId = Number(item.folder_id);
+        if (id > 0 && folderId > 0) copiesById.set(id, { id, folderId, date: item.date_added });
+      }
+    }
+    return [...copiesById.values()];
+  }
+
+  async function moveCopy(releaseId, copy, destination) {
+    if (copy.folderId === destination) return;
+    await collectionRequest('/folders/' + copy.folderId + '/releases/' + releaseId + '/instances/' + copy.id, { folder_id: destination });
+    lists.delete('collection:' + copy.folderId);
+    lists.delete('collection:' + destination);
+    lists.delete('collection:0');
+  }
+
+  return { username, list, loadNext, folders, saveFolder, copies, moveCopy };
 }
 export function filterDiscogsRecords(records, query) {
   if (!query) return records;
